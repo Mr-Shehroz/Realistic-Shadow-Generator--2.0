@@ -85,6 +85,7 @@ class ShadowGenerator {
       const reader = new FileReader();
       reader.onload = (e) => {
         const img = new Image();
+        img.crossOrigin = "anonymous";
         img.onload = () => resolve(img);
         img.src = e.target?.result as string;
       };
@@ -120,32 +121,62 @@ class ShadowGenerator {
         break;
     }
 
-    if (this.foregroundImg && this.backgroundImg) {
+    // Trigger shadow generation if foreground is available (background optional)
+    if (this.foregroundImg) {
       this.generateShadow();
     }
   }
 
   private generateShadow(): void {
-    if (!this.foregroundImg || !this.backgroundImg) return;
+    if (!this.foregroundImg) return;
 
-    (document.getElementById("placeholder") as HTMLElement).style.display = "none";
-    (document.getElementById("processing") as HTMLElement).style.display = "flex";
-    (document.getElementById("downloadBtn") as HTMLElement).style.display = "block";
+    (document.getElementById("placeholder") as HTMLElement).style.display =
+      "none";
+    (document.getElementById("processing") as HTMLElement).style.display =
+      "flex";
+    (document.getElementById("downloadBtn") as HTMLElement).style.display =
+      "block";
 
-    // Hide CSS output initially
-    const cssOutput = document.querySelector(".css-output") as HTMLElement | null;
+    const cssOutput = document.querySelector(
+      ".css-output"
+    ) as HTMLElement | null;
     const cssCodeEl = document.getElementById("cssCode") as HTMLElement | null;
     if (cssOutput && cssCodeEl) {
       cssOutput.style.display = "none";
     }
 
     setTimeout(() => {
-      const bg = this.backgroundImg!;
       const fg = this.foregroundImg!;
 
-      this.canvas.width = bg.width;
-      this.canvas.height = bg.height;
-      this.ctx.drawImage(bg, 0, 0, this.canvas.width, this.canvas.height);
+      // Determine canvas dimensions
+      let canvasWidth: number;
+      let canvasHeight: number;
+
+      if (this.backgroundImg) {
+        canvasWidth = this.backgroundImg.width;
+        canvasHeight = this.backgroundImg.height;
+      } else {
+        // Use foreground size with padding to avoid clipping shadows
+        canvasWidth = Math.max(400, fg.width * 1.5);
+        canvasHeight = Math.max(400, fg.height * 1.5);
+      }
+
+      this.canvas.width = canvasWidth;
+      this.canvas.height = canvasHeight;
+
+      // Clear canvas (transparent background)
+      this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+
+      // Draw background if available
+      if (this.backgroundImg) {
+        this.ctx.drawImage(
+          this.backgroundImg,
+          0,
+          0,
+          this.canvas.width,
+          this.canvas.height
+        );
+      }
 
       // === Compute CSS drop-shadow values ===
       const baseDistance = (90 - this.lightElevation) * 2; // in pixels
@@ -153,9 +184,16 @@ class ShadowGenerator {
       const offsetX = Math.cos(angleRad) * baseDistance;
       const offsetY = Math.sin(angleRad) * baseDistance;
       const blurRadius = Math.max(2, (90 - this.lightElevation) * 0.3);
-      const opacity = Math.min(1, this.shadowIntensity * (1 - this.lightElevation / 180));
+      const opacity = Math.min(
+        1,
+        this.shadowIntensity * (1 - this.lightElevation / 180)
+      );
 
-      const cssDropShadow = `filter: drop-shadow(${offsetX.toFixed(1)}px ${offsetY.toFixed(1)}px ${blurRadius.toFixed(1)}px rgba(0, 0, 0, ${opacity.toFixed(2)}));`;
+      const cssDropShadow = `filter: drop-shadow(${offsetX.toFixed(
+        1
+      )}px ${offsetY.toFixed(1)}px ${blurRadius.toFixed(
+        1
+      )}px rgba(0, 0, 0, ${opacity.toFixed(2)}));`;
 
       // Show CSS code
       if (cssOutput && cssCodeEl) {
@@ -163,14 +201,16 @@ class ShadowGenerator {
         cssOutput.style.display = "block";
       }
 
-      // === Continue with advanced canvas rendering ===
+      // === Render shadow and foreground ===
       const scale =
         Math.min(this.canvas.width / fg.width, this.canvas.height / fg.height) *
         0.6;
       const fgWidth = fg.width * scale;
       const fgHeight = fg.height * scale;
       const fgX = (this.canvas.width - fgWidth) / 2;
-      const fgY = this.canvas.height - fgHeight - 50;
+      const fgY = this.backgroundImg
+        ? this.canvas.height - fgHeight - 50
+        : (this.canvas.height - fgHeight) / 2;
 
       const fgCanvas = document.createElement("canvas");
       fgCanvas.width = fgWidth;
@@ -217,7 +257,7 @@ class ShadowGenerator {
 
         layerCtx.putImageData(layerData, 0, 0);
 
-        // Depth map warping
+        // Depth map warping (if provided)
         if (this.depthMapImg) {
           const depthCanvas = document.createElement("canvas");
           depthCanvas.width = this.canvas.width;
@@ -247,8 +287,14 @@ class ShadowGenerator {
               const warpX = x + offsetX * depthValue * 0.5;
               const warpY = y + offsetY * depthValue * 0.5;
 
-              if (warpX >= 0 && warpX < fgWidth && warpY >= 0 && warpY < fgHeight) {
-                const srcIdx = (Math.floor(warpY) * fgWidth + Math.floor(warpX)) * 4;
+              if (
+                warpX >= 0 &&
+                warpX < fgWidth &&
+                warpY >= 0 &&
+                warpY < fgHeight
+              ) {
+                const srcIdx =
+                  (Math.floor(warpY) * fgWidth + Math.floor(warpX)) * 4;
                 warpedData.data[idx] = layerData.data[srcIdx];
                 warpedData.data[idx + 1] = layerData.data[srcIdx + 1];
                 warpedData.data[idx + 2] = layerData.data[srcIdx + 2];
@@ -274,14 +320,15 @@ class ShadowGenerator {
       // Draw foreground on top
       this.ctx.drawImage(fg, fgX, fgY, fgWidth, fgHeight);
 
-      (document.getElementById("processing") as HTMLElement).style.display = "none";
+      (document.getElementById("processing") as HTMLElement).style.display =
+        "none";
     }, 100);
   }
 
   private downloadImage(): void {
     const link = document.createElement("a");
     link.download = "shadow-composite.png";
-    link.href = this.canvas.toDataURL();
+    link.href = this.canvas.toDataURL("image/png");
     link.click();
   }
 }

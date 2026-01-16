@@ -66,6 +66,7 @@ class ShadowGenerator {
             reader.onload = (e) => {
                 var _a;
                 const img = new Image();
+                img.crossOrigin = "anonymous";
                 img.onload = () => resolve(img);
                 img.src = (_a = e.target) === null || _a === void 0 ? void 0 : _a.result;
             };
@@ -97,29 +98,45 @@ class ShadowGenerator {
                         "block";
                     break;
             }
-            if (this.foregroundImg && this.backgroundImg) {
+            // Trigger shadow generation if foreground is available (background optional)
+            if (this.foregroundImg) {
                 this.generateShadow();
             }
         });
     }
     generateShadow() {
-        if (!this.foregroundImg || !this.backgroundImg)
+        if (!this.foregroundImg)
             return;
         document.getElementById("placeholder").style.display = "none";
         document.getElementById("processing").style.display = "flex";
         document.getElementById("downloadBtn").style.display = "block";
-        // Hide CSS output initially
         const cssOutput = document.querySelector(".css-output");
         const cssCodeEl = document.getElementById("cssCode");
         if (cssOutput && cssCodeEl) {
             cssOutput.style.display = "none";
         }
         setTimeout(() => {
-            const bg = this.backgroundImg;
             const fg = this.foregroundImg;
-            this.canvas.width = bg.width;
-            this.canvas.height = bg.height;
-            this.ctx.drawImage(bg, 0, 0, this.canvas.width, this.canvas.height);
+            // Determine canvas dimensions
+            let canvasWidth;
+            let canvasHeight;
+            if (this.backgroundImg) {
+                canvasWidth = this.backgroundImg.width;
+                canvasHeight = this.backgroundImg.height;
+            }
+            else {
+                // Use foreground size with padding to avoid clipping shadows
+                canvasWidth = Math.max(400, fg.width * 1.5);
+                canvasHeight = Math.max(400, fg.height * 1.5);
+            }
+            this.canvas.width = canvasWidth;
+            this.canvas.height = canvasHeight;
+            // Clear canvas (transparent background)
+            this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+            // Draw background if available
+            if (this.backgroundImg) {
+                this.ctx.drawImage(this.backgroundImg, 0, 0, this.canvas.width, this.canvas.height);
+            }
             // === Compute CSS drop-shadow values ===
             const baseDistance = (90 - this.lightElevation) * 2; // in pixels
             const angleRad = (this.lightAngle * Math.PI) / 180;
@@ -133,13 +150,15 @@ class ShadowGenerator {
                 cssCodeEl.textContent = cssDropShadow;
                 cssOutput.style.display = "block";
             }
-            // === Continue with advanced canvas rendering ===
+            // === Render shadow and foreground ===
             const scale = Math.min(this.canvas.width / fg.width, this.canvas.height / fg.height) *
                 0.6;
             const fgWidth = fg.width * scale;
             const fgHeight = fg.height * scale;
             const fgX = (this.canvas.width - fgWidth) / 2;
-            const fgY = this.canvas.height - fgHeight - 50;
+            const fgY = this.backgroundImg
+                ? this.canvas.height - fgHeight - 50
+                : (this.canvas.height - fgHeight) / 2;
             const fgCanvas = document.createElement("canvas");
             fgCanvas.width = fgWidth;
             fgCanvas.height = fgHeight;
@@ -172,7 +191,7 @@ class ShadowGenerator {
                     }
                 }
                 layerCtx.putImageData(layerData, 0, 0);
-                // Depth map warping
+                // Depth map warping (if provided)
                 if (this.depthMapImg) {
                     const depthCanvas = document.createElement("canvas");
                     depthCanvas.width = this.canvas.width;
@@ -193,7 +212,10 @@ class ShadowGenerator {
                             const depthValue = depthData.data[idx] / 255;
                             const warpX = x + offsetX * depthValue * 0.5;
                             const warpY = y + offsetY * depthValue * 0.5;
-                            if (warpX >= 0 && warpX < fgWidth && warpY >= 0 && warpY < fgHeight) {
+                            if (warpX >= 0 &&
+                                warpX < fgWidth &&
+                                warpY >= 0 &&
+                                warpY < fgHeight) {
                                 const srcIdx = (Math.floor(warpY) * fgWidth + Math.floor(warpX)) * 4;
                                 warpedData.data[idx] = layerData.data[srcIdx];
                                 warpedData.data[idx + 1] = layerData.data[srcIdx + 1];
@@ -222,7 +244,7 @@ class ShadowGenerator {
     downloadImage() {
         const link = document.createElement("a");
         link.download = "shadow-composite.png";
-        link.href = this.canvas.toDataURL();
+        link.href = this.canvas.toDataURL("image/png");
         link.click();
     }
 }
